@@ -135,6 +135,7 @@ def _evaluate_action(
 
         first_exits = _neighbor_count(board, destination, blocked)
         first_space = 0.0
+        viable_continuations = 0
         if first_exits == 0:
             score = -1000.0
         else:
@@ -159,6 +160,8 @@ def _evaluate_action(
                 _check_deadline(deadline)
                 future_exists = True
                 next_exits = _neighbor_count(board, next_pos, second_blocked)
+                if next_exits:
+                    viable_continuations += 1
                 sustained_exits = max(
                     sustained_exits,
                     min(first_exits, next_exits),
@@ -197,6 +200,9 @@ def _evaluate_action(
                 ):
                     score -= 35.0
             score += _opening_strategy_bonus(state, match_state, destination)
+            if not possible_opponents:
+                # Prefer similarly valuable routes that retain multiple follow-ups.
+                score += 1.5 * min(max(viable_continuations - 1, 0), 3)
 
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a

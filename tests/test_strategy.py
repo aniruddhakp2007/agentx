@@ -226,6 +226,30 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(baseline.dir, "NE")
         self.assertEqual(informed_action.dir, "N")
 
+    def test_prefers_multiple_sustainable_follow_up_moves(self):
+        rows = [
+            ".........",
+            ".#.......",
+            "..#.#....",
+            ".#.#.#...",
+            "..#.S##..",
+            ".......#.",
+            "..##.#.#.",
+            ".###..#..",
+            ".........",
+        ]
+        obstacles = {
+            (row, col)
+            for row, cells in enumerate(rows)
+            for col, cell in enumerate(cells)
+            if cell == "#"
+        }
+        state = make_state(pos=(4, 4), obstacles=obstacles)
+
+        action = self.evaluate(state)
+
+        self.assertEqual(action.dir, "W")
+
     def test_returns_fallback_when_deadline_has_expired(self):
         state = make_state(pos=(4, 4))
         legal = state.board.legal_moves()
