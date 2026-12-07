@@ -11,9 +11,11 @@ from client.types import Direction
 
 
 def observe_opponent(state: TurnState, match_state: dict) -> None:
-    """Remember consecutive sightings and classify the opponent's opening move."""
+    """Track one- and two-step opponent movement from consecutive sightings."""
     opponent = state.opp
     if opponent is None:
+        match_state["opp_motion_history"] = ()
+        match_state["opp_motion_pattern"] = None
         return
 
     previous = match_state.get(
@@ -24,14 +26,26 @@ def observe_opponent(state: TurnState, match_state: dict) -> None:
         "opponent_observed_turn",
         match_state.get("opp_last_seen_turn", 0),
     )
-    if (
+    consecutive = (
         isinstance(previous, tuple)
         and len(previous) == 2
         and isinstance(previous_turn, int)
         and state.t == previous_turn + 1
-    ):
+    )
+    if not consecutive:
+        match_state["opp_motion_history"] = ()
+        match_state["opp_motion_pattern"] = None
+    else:
         motion = (opponent[0] - previous[0], opponent[1] - previous[1])
-        if motion != (0, 0):
+        if motion != (0, 0) and max(abs(motion[0]), abs(motion[1])) == 1:
+            history = tuple(match_state.get("opp_motion_history", ()))
+            history = (*history[-1:], motion)
+            match_state["opp_motion_history"] = history
+            match_state["opp_motion_pattern"] = (
+                "straight" if len(history) == 2 and history[0] == history[1]
+                else "turning" if len(history) == 2
+                else "single"
+            )
             match_state["opp_last_motion"] = motion
             match_state["opp_motion_turn"] = state.t
             if state.t <= 5 and "opp_opening_style" not in match_state:
@@ -49,6 +63,9 @@ def observe_opponent(state: TurnState, match_state: dict) -> None:
                 else:
                     style = "lateral"
                 match_state["opp_opening_style"] = style
+        else:
+            match_state["opp_motion_history"] = ()
+            match_state["opp_motion_pattern"] = None
 
     match_state["opponent_observed_pos"] = opponent
     match_state["opponent_observed_turn"] = state.t
@@ -267,6 +284,8 @@ def _opening_strategy_bonus(
     destination: tuple[int, int],
 ) -> float:
     """Apply a small opening bias only after a consecutive opponent sighting."""
+    if state.t > 5:
+        return 0.0
     style = match_state.get("opp_opening_style")
     if style == "pressing":
         last_seen = match_state.get("opp_last_seen", state.board.opp_last_seen)
@@ -304,6 +323,10 @@ def _opponent_response_weight(
     predicted = (state.opp[0] + motion[0], state.opp[1] + motion[1])
     if destination != predicted:
         return 1.0
+    if match_state.get("opp_motion_pattern") == "straight":
+        return 5.0
+    if match_state.get("opp_motion_pattern") == "turning":
+        return 2.5
     return 4.0 if match_state.get("opp_opening_style") == "pressing" else 2.0
 
 
@@ -590,12 +613,14 @@ def _joint_move_score(
     advantage = _territory_advantage(board, ours, theirs, blocked, deadline)
     route_reserve = _escape_route_reserve(board, ours, blocked, our_exits, deadline)
     response_route = _route_horizon_score(board, ours, blocked, 3, deadline)
+    opponent_route = _route_horizon_score(board, theirs, blocked, 2, deadline)
     return (
         baseline_score
         + 0.55 * advantage
         + 1.8 * (our_exits - their_exits)
         + 4.0 * route_reserve
         + 3.0 * response_route
+        - 1.5 * opponent_route
     )
 
 

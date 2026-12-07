@@ -378,6 +378,47 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(memory["opp_last_motion"], (-1, 0))
         self.assertEqual(memory["opp_opening_style"], "pressing")
 
+    def test_confirms_straight_heading_after_two_consecutive_moves(self):
+        memory = {
+            "player_start": (3, 4),
+            "opponent_observed_pos": (5, 4),
+            "opponent_observed_turn": 1,
+        }
+
+        strategy.observe_opponent(
+            make_state(t=2, pos=(3, 4), opp=(4, 4)),
+            memory,
+        )
+        strategy.observe_opponent(
+            make_state(t=3, pos=(3, 4), opp=(3, 4)),
+            memory,
+        )
+
+        self.assertEqual(memory["opp_motion_history"], ((-1, 0), (-1, 0)))
+        self.assertEqual(memory["opp_motion_pattern"], "straight")
+
+    def test_weights_predicted_move_by_motion_confidence(self):
+        state = make_state(t=3, pos=(3, 4), opp=(4, 4))
+        memory = {
+            "opp_last_motion": (-1, 0),
+            "opp_motion_turn": 3,
+            "opp_motion_pattern": "straight",
+        }
+
+        self.assertEqual(
+            strategy._opponent_response_weight(state, memory, (3, 4)),
+            5.0,
+        )
+        self.assertEqual(
+            strategy._opponent_response_weight(state, memory, (4, 5)),
+            1.0,
+        )
+        memory["opp_motion_pattern"] = "turning"
+        self.assertEqual(
+            strategy._opponent_response_weight(state, memory, (3, 4)),
+            2.5,
+        )
+
     def test_opening_plan_counterflanks_lateral_opponent(self):
         memory = {
             "player_start": (3, 4),
@@ -394,11 +435,24 @@ class StrategyTests(unittest.TestCase):
             strategy._opening_strategy_bonus(state, memory, (3, 5)),
         )
 
+    def test_opening_style_bonus_expires_after_first_five_turns(self):
+        state = make_state(t=6, pos=(3, 4), opp=(5, 5))
+
+        bonus = strategy._opening_strategy_bonus(
+            state,
+            {"opp_opening_style": "flank_right"},
+            (3, 3),
+        )
+
+        self.assertEqual(bonus, 0.0)
+
     def test_does_not_infer_opponent_motion_across_hidden_turns(self):
         memory = {
             "player_start": (3, 4),
             "opponent_observed_pos": (5, 4),
             "opponent_observed_turn": 1,
+            "opp_motion_history": ((-1, 0),),
+            "opp_motion_pattern": "single",
         }
         state = make_state(t=3, pos=(3, 4), opp=(3, 4))
 
@@ -406,6 +460,8 @@ class StrategyTests(unittest.TestCase):
 
         self.assertNotIn("opp_last_motion", memory)
         self.assertNotIn("opp_opening_style", memory)
+        self.assertEqual(memory["opp_motion_history"], ())
+        self.assertIsNone(memory["opp_motion_pattern"])
 
     def test_open_board_gives_opponent_an_escape_route(self):
         state = make_state(pos=(4, 4), opp=(4, 6), has_bomb=True)
@@ -481,6 +537,30 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(score_for(shared | {(3, 6)}), -10000.0)
         self.assertEqual(score_for(shared), 0.0)
 
+    def test_joint_response_prefers_reducing_opponent_followup_mobility(self):
+        state = make_state(pos=(4, 3), opp=(4, 6))
+        ours = (4, 4)
+        theirs = (4, 5)
+
+        def score_for(opponent_route):
+            def route_score(_board, start, _blocked, _depth, _deadline):
+                return 4.0 if start == ours else opponent_route
+
+            with (
+                patch.object(strategy, "_territory_advantage", return_value=0.0),
+                patch.object(strategy, "_escape_route_reserve", return_value=1),
+                patch.object(strategy, "_route_horizon_score", side_effect=route_score),
+            ):
+                return _joint_move_score(
+                    state,
+                    ours,
+                    theirs,
+                    100.0,
+                    perf_counter() + 0.5,
+                )
+
+        self.assertGreater(score_for(1.0), score_for(8.0))
+
     def test_prefers_better_average_when_worst_response_ties(self):
         state = make_state(pos=(4, 4), opp=(0, 0))
         enemy_targets = {(0, 1), (1, 0)}
@@ -503,6 +583,34 @@ class StrategyTests(unittest.TestCase):
             )
 
         self.assertEqual(action, move("N"))
+
+    def test_uses_observed_opponent_heading_when_worst_cases_tie(self):
+        state = make_state(pos=(4, 4), opp=(0, 0))
+        enemy_targets = {(0, 1), (1, 0)}
+
+        def response_score(_state, ours, theirs, _baseline, _deadline):
+            if ours == (3, 4):
+                return 0.0 if theirs == (1, 0) else 10.0
+            return 4.0 if theirs == (1, 0) else 0.0
+
+        memory = {
+            "opp_last_motion": (1, 0),
+            "opp_motion_turn": state.t,
+            "opp_motion_pattern": "straight",
+        }
+        with (
+            patch.object(strategy, "_opponent_targets", return_value=enemy_targets),
+            patch.object(strategy, "_joint_move_score", side_effect=response_score),
+        ):
+            action = strategy.evaluate_action(
+                state,
+                memory,
+                ["N", "E"],
+                move("E"),
+                perf_counter() + 0.5,
+            )
+
+        self.assertEqual(action, move("E"))
 
     def test_selects_forced_win_from_opponent_collision(self):
         pos = (4, 4)
