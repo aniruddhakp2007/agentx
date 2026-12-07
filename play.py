@@ -102,6 +102,19 @@ def on_turn(
             else:
                 logger.warning("Strategy returned an invalid action; using legal fallback")
 
+    episode = match_state.get("_training_episode")
+    if isinstance(episode, dict):
+        initial = episode.get("initial")
+        if isinstance(initial, dict):
+            initial["strategy_profile"] = match_state.get(
+                "start_strategy",
+                "fallback",
+            )
+            initial["strategy_metrics"] = match_state.get(
+                "start_strategy_metrics",
+                {},
+            )
+
     record_turn(match_state, state, legal, action)
     return action
 

@@ -87,6 +87,17 @@ response, it prefers the one with the better average response and more
 first-step room. The evaluator also rewards a two-step escape-route reserve,
 favoring moves that preserve multiple exits after the next move over fragile
 corridors with more speculative reachable area.
+When a bomb is available, a fresh heading into the blast zone from a corridor
+with at most two exits can trigger a 2- or 3-turn trap only if a trail-aware
+search finds no opponent escape before detonation and confirms our own safe
+route out. Stale or ambiguous headings, open opponent routes, and unsafe exits
+do not trigger this tactic.
+
+At match start, the evaluator classifies the obstacle map as `corridor`,
+`territory`, or `balanced`, using the starting cell's legal exits and reachable
+region. The selected profile adjusts route-preservation or area weights without
+overriding worst-case survival checks. Each saved episode records that profile
+and its start-map metrics in `initial` for comparing results across matches.
 
 Outcome-only records from the first two reported mock-server matches are in
 `training/match_results.jsonl`. They can support win-rate tracking, but are not

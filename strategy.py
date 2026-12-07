@@ -101,6 +101,19 @@ def _evaluate_action(
     best_action = fallback
     best_key = (float("-inf"), float("-inf"), float("-inf"))
     best_mobility_quality = float("-inf")
+    start_strategy = match_state.get("start_strategy")
+    if start_strategy not in ("corridor", "territory", "balanced"):
+        if state.t <= 1:
+            start_strategy, strategy_metrics = _select_start_strategy(
+                state,
+                match_state,
+                deadline,
+            )
+        else:
+            start_strategy, strategy_metrics = "balanced", {}
+        match_state["start_strategy"] = start_strategy
+        match_state["start_strategy_metrics"] = strategy_metrics
+
     blocked = set(board.obstacles) | set(board.trails) | {board.pos}
     if state.placed is not None:
         blocked.add(state.placed.pos)
@@ -136,6 +149,8 @@ def _evaluate_action(
         first_exits = _neighbor_count(board, destination, blocked)
         first_space = 0.0
         viable_continuations = 0
+        route_quality = 0.0
+        sustained_exits = 0
         if first_exits == 0:
             score = -1000.0
         else:
@@ -155,7 +170,6 @@ def _evaluate_action(
             second_blocked = blocked | {destination}
             future_best = 0.0
             future_exists = False
-            sustained_exits = 0
             for next_pos in _neighbors(board, destination, second_blocked):
                 _check_deadline(deadline)
                 future_exists = True
@@ -203,6 +217,13 @@ def _evaluate_action(
             if not possible_opponents:
                 # Prefer similarly valuable routes that retain multiple follow-ups.
                 score += 1.5 * min(max(viable_continuations - 1, 0), 3)
+
+        score += _start_strategy_bonus(
+            start_strategy,
+            first_space,
+            route_quality,
+            sustained_exits,
+        )
 
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a
@@ -270,6 +291,10 @@ def _evaluate_action(
             ):
                 return place_bomb(countdown)
 
+        trap_countdown = _bomb_trap_countdown(state, match_state, deadline)
+        if trap_countdown is not None:
+            return place_bomb(trap_countdown)
+
         # A nonlethal rescue must be both necessary and visibly safer than the
         # normal route; never spend the bomb while ordinary moves remain viable.
         if len(legal) <= 2 and best_mobility_quality <= 0.0:
@@ -282,6 +307,103 @@ def _evaluate_action(
                 return place_bomb(rescue_countdown)
 
     return best_action
+
+
+def _bomb_trap_countdown(
+    state: TurnState,
+    match_state: dict,
+    deadline: float,
+) -> int | None:
+    """Bomb only when a tracked opponent enters a constrained, inescapable blast."""
+    board = state.board
+    opponent = state.opp
+    motion = match_state.get("opp_last_motion")
+    pattern = match_state.get("opp_motion_pattern")
+    if (
+        opponent is None
+        or not isinstance(motion, tuple)
+        or len(motion) != 2
+        or any(not isinstance(delta, int) or abs(delta) > 1 for delta in motion)
+        or motion == (0, 0)
+        or match_state.get("opp_motion_turn") != state.t
+        or pattern not in {"single", "straight"}
+    ):
+        return None
+
+    opponent_targets = _opponent_targets(state)
+    if not opponent_targets or len(opponent_targets) > 2:
+        return None
+    predicted = (opponent[0] + motion[0], opponent[1] + motion[1])
+    if (
+        predicted not in opponent_targets
+        or _chebyshev(predicted, board.pos) > 1
+        or _chebyshev(predicted, board.pos) >= _chebyshev(opponent, board.pos)
+        or (pattern == "single" and len(opponent_targets) > 1)
+    ):
+        return None
+
+    for countdown in (2, 3):
+        _check_deadline(deadline)
+        can_escape, opponent_positions = _opponent_trail_escape_analysis(
+            board,
+            opponent,
+            countdown,
+            deadline,
+        )
+        if can_escape:
+            continue
+        if _self_can_escape(board, countdown, opponent_positions, deadline):
+            return countdown
+    return None
+
+
+def _select_start_strategy(
+    state: TurnState,
+    match_state: dict,
+    deadline: float,
+) -> tuple[str, dict[str, int | None]]:
+    """Choose a map profile from start exits and the reachable obstacle region."""
+    board = state.board
+    opponent = state.opp or match_state.get(
+        "opp_last_seen",
+        board.opp_last_seen,
+    )
+    blocked = set(board.obstacles) | set(board.trails) | {board.pos}
+    if opponent is not None and opponent != board.pos:
+        blocked.add(opponent)
+
+    start_exits = _neighbor_count(board, board.pos, blocked)
+    reachable_cells = len(_distances(board, board.pos, blocked, deadline))
+    opponent_distance = (
+        _chebyshev(board.pos, opponent)
+        if isinstance(opponent, tuple) and len(opponent) == 2
+        else None
+    )
+    if start_exits <= 2 or reachable_cells <= 18:
+        profile = "corridor"
+    elif start_exits >= 5 and reachable_cells >= 42:
+        profile = "territory"
+    else:
+        profile = "balanced"
+
+    return profile, {
+        "start_exits": start_exits,
+        "reachable_cells": reachable_cells,
+        "opponent_distance": opponent_distance,
+    }
+
+
+def _start_strategy_bonus(
+    profile: str,
+    reachable_space: float,
+    route_quality: float,
+    sustained_exits: int,
+) -> float:
+    if profile == "territory":
+        return 0.15 * reachable_space
+    if profile == "corridor":
+        return 1.5 * route_quality + 1.5 * sustained_exits
+    return 0.0
 
 
 def _opening_strategy_bonus(
@@ -774,6 +896,43 @@ def _opponent_escape_analysis(board, opponent, countdown: int, deadline: float):
     can_escape = any(
         _chebyshev(position, bomb_pos) > 1
         for position in reachable_by_step[countdown + 1]
+    )
+    return can_escape, reachable_by_step
+
+
+def _opponent_trail_escape_analysis(
+    board,
+    opponent,
+    countdown: int,
+    deadline: float,
+):
+    """Track legal opponent paths, including the trails they leave before detonation."""
+    bomb_pos = board.pos
+    static_walls = set(board.obstacles) | set(board.trails) | {bomb_pos}
+    reachable_by_step = [set() for _ in range(countdown + 2)]
+    path = {opponent}
+    final_step = countdown + 1
+
+    def search(position, step: int) -> None:
+        _check_deadline(deadline)
+        if step == final_step:
+            reachable_by_step[step].add(position)
+            return
+
+        next_positions = tuple(
+            _neighbors(board, position, static_walls | path)
+        )
+        for destination in next_positions:
+            path.add(destination)
+            reachable_by_step[step + 1].add(destination)
+            search(destination, step + 1)
+            path.remove(destination)
+
+    search(opponent, 0)
+    final_positions = reachable_by_step[final_step]
+    can_escape = not final_positions or any(
+        _chebyshev(position, bomb_pos) > 1
+        for position in final_positions
     )
     return can_escape, reachable_by_step
 

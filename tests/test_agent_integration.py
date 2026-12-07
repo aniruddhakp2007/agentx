@@ -146,6 +146,28 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertIn("legal_actions", turn)
         self.assertEqual(turn["observation"]["pos"], [4, 4])
 
+    def test_on_turn_records_selected_start_strategy_and_map_metrics(self):
+        state = make_turn_state(t=1, pos=(4, 4))
+        start = StartInfo(
+            match_id="match-strategy-profile",
+            resume_token="resume",
+            you="A",
+            size=9,
+            pos=(4, 4),
+            opp_start=(0, 0),
+            obstacles=[],
+            turn_timeout_ms=3000,
+            max_strikes=3,
+        )
+        match_state = setup_match(start, {})
+
+        on_turn(state, match_state, {})
+
+        initial = match_state["_training_episode"]["initial"]
+        self.assertEqual(initial["strategy_profile"], "territory")
+        self.assertEqual(initial["strategy_metrics"]["start_exits"], 8)
+        self.assertEqual(initial["strategy_metrics"]["reachable_cells"], 80)
+
     def test_on_turn_tracks_consecutive_opponent_motion_before_memory_update(self):
         start = StartInfo(
             match_id="match-opponent-motion",
