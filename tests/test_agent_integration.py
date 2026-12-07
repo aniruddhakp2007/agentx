@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from agent_state import decision_budget_ms, update_match_memory
@@ -95,6 +98,54 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(passed_legal, legal)
         self.assertEqual(fallback, move(legal[0]))
         self.assertAlmostEqual(deadline, 102.3)
+
+    def test_on_turn_records_the_selected_action(self):
+        state = make_turn_state()
+        start = StartInfo(
+            match_id="match-trajectory",
+            resume_token="must-not-be-recorded",
+            you="A",
+            size=9,
+            pos=(4, 4),
+            opp_start=(4, 6),
+            obstacles=[(1, 1)],
+            turn_timeout_ms=3000,
+            max_strikes=3,
+        )
+        match_state = setup_match(start, {})
+        expected = move("N")
+
+        with patch("play.strategy.evaluate_action", return_value=expected):
+            action = on_turn(state, match_state, {})
+
+        self.assertEqual(action, expected)
+        turn = match_state["_training_episode"]["turns"][0]
+        self.assertEqual(turn["action"]["direction"], "N")
+        self.assertIn("legal_actions", turn)
+        self.assertEqual(turn["observation"]["pos"], [4, 4])
+
+    def test_timeout_fallback_is_still_recorded_for_training(self):
+        state = make_turn_state()
+        start = StartInfo(
+            match_id="match-fallback",
+            resume_token="resume",
+            you="A",
+            size=9,
+            pos=(4, 4),
+            opp_start=(4, 6),
+            obstacles=[],
+            turn_timeout_ms=100,
+            max_strikes=3,
+        )
+        match_state = setup_match(start, {})
+
+        action = on_turn(state, match_state, {})
+
+        self.assertEqual(action, move(state.board.legal_moves()[0]))
+        self.assertEqual(
+            match_state["_training_episode"]["turns"][0]["action"]["direction"],
+            action.dir,
+        )
 
     def test_turn_without_legal_moves_surfaces_protocol_error(self):
         state = make_turn_state(
@@ -215,6 +266,39 @@ class AgentIntegrationTests(unittest.TestCase):
         on_match_end(end, {}, tournament)
 
         self.assertEqual(tournament, {"matches": 1, "wins": 1, "draws": 0, "losses": 0})
+
+    def test_match_end_persists_training_episode(self):
+        state = make_turn_state()
+        start = StartInfo(
+            match_id="match-persisted",
+            resume_token="resume",
+            you="A",
+            size=9,
+            pos=(4, 4),
+            opp_start=(4, 6),
+            obstacles=[],
+            turn_timeout_ms=3000,
+            max_strikes=3,
+        )
+        match_state = setup_match(start, {})
+        tournament = {"matches": 0, "wins": 0, "draws": 0, "losses": 0}
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            log_path = Path(temp_dir) / "episodes.jsonl"
+            with patch("training_data.EPISODE_LOG_PATH", log_path):
+                on_turn(state, match_state, tournament)
+                on_match_end(
+                    EndInfo(winner="A", reason="NO_MOVES", t=19, you="A"),
+                    match_state,
+                    tournament,
+                )
+
+            episode = json.loads(log_path.read_text(encoding="utf-8").strip())
+
+        self.assertEqual(episode["match_id"], "match-persisted")
+        self.assertEqual(len(episode["turns"]), 1)
+        self.assertEqual(episode["turns"][0]["reward"], 1.0)
+        self.assertTrue(episode["turns"][0]["done"])
 
 
 if __name__ == "__main__":

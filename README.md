@@ -91,6 +91,14 @@ Outcome-only records from the first two reported mock-server matches are in
 reinforcement-learning episodes: per-turn observations, chosen actions, and
 rewards were not recorded.
 
+Completed matches now append one JSONL episode to the local, git-ignored
+`training/episodes.jsonl`. Each turn stores the agent-visible board memory,
+legal actions, chosen action, and a reward; the final turn gets the terminal
+reward (`+1` win, `0` draw, `-1` loss). No resume token, raw protocol message,
+or hidden server state is logged. Episodes are written when a match ends, so an
+interrupted match may not be saved. This collects data; it does not train or
+change the policy automatically.
+
 ## Local Match Viewer
 
 While `play.py` is running, open `http://127.0.0.1:3000` (or the port logged at startup) to inspect:
