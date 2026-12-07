@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from math import sqrt
 from time import perf_counter
 
 from client import CENTRE, DIR_DELTAS, DIRECTIONS, Action, TurnState, move, place_bomb
@@ -53,6 +54,11 @@ def _evaluate_action(
             blocked.add(last_seen)
 
     enemy_targets = _opponent_targets(state)
+    possible_opponents = (
+        _possible_opponent_positions(state, match_state, blocked)
+        if board.opp is None
+        else set()
+    )
 
     for direction in legal:
         _check_deadline(deadline)
@@ -93,6 +99,25 @@ def _evaluate_action(
             score = 0.22 * first_space + (future_best if future_exists else -100.0)
             score += 1.8 * first_exits
             score += 4.0 * sustained_exits
+            score += 5.0 * _route_horizon_score(
+                board,
+                destination,
+                blocked,
+                4,
+                deadline,
+            )
+            if possible_opponents:
+                score += (
+                    0.4
+                    / sqrt(len(possible_opponents))
+                    * _hidden_territory_advantage(
+                        board,
+                        destination,
+                        possible_opponents,
+                        blocked,
+                        deadline,
+                    )
+                )
 
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a
@@ -195,6 +220,65 @@ def _territory_advantage(
     """Estimate post-move territory by comparing both players' BFS distances."""
     our_distances = _distances(board, ours, blocked, deadline)
     their_distances = _distances(board, theirs, blocked, deadline)
+    return _territory_advantage_from_distances(
+        board,
+        our_distances,
+        their_distances,
+        blocked,
+        deadline,
+    )
+
+
+def _hidden_territory_advantage(
+    board,
+    ours: tuple[int, int],
+    possible_opponents: set[tuple[int, int]],
+    blocked: set[tuple[int, int]],
+    deadline: float,
+) -> float:
+    """Compare our reachable territory with the opponent's plausible map region."""
+    our_distances = _distances(board, ours, blocked, deadline)
+    opponent_blocked = (blocked - possible_opponents) | {ours}
+    opponent_distances = _multi_source_distances(
+        board,
+        possible_opponents,
+        opponent_blocked,
+        deadline,
+    )
+    return _territory_advantage_from_distances(
+        board,
+        our_distances,
+        opponent_distances,
+        opponent_blocked,
+        deadline,
+    )
+
+
+def _multi_source_distances(
+    board,
+    starts: set[tuple[int, int]],
+    blocked: set[tuple[int, int]],
+    deadline: float,
+) -> dict[tuple[int, int], int]:
+    distances = {pos: 0 for pos in starts if pos not in blocked}
+    queue = deque(distances)
+    while queue:
+        _check_deadline(deadline)
+        cell = queue.popleft()
+        for nxt in _neighbors(board, cell, blocked):
+            if nxt not in distances:
+                distances[nxt] = distances[cell] + 1
+                queue.append(nxt)
+    return distances
+
+
+def _territory_advantage_from_distances(
+    board,
+    our_distances: dict[tuple[int, int], int],
+    their_distances: dict[tuple[int, int], int],
+    blocked: set[tuple[int, int]],
+    deadline: float,
+) -> float:
     advantage = 0.0
     for row in range(board.size):
         _check_deadline(deadline)
@@ -332,6 +416,27 @@ def _escape_route_reserve(
     return best_reserve
 
 
+def _route_horizon_score(
+    board,
+    start: tuple[int, int],
+    blocked: set[tuple[int, int]],
+    depth: int,
+    deadline: float,
+) -> float:
+    exits = tuple(_neighbors(board, start, blocked))
+    _check_deadline(deadline)
+    if not exits:
+        return -50.0
+    if depth == 0:
+        return float(len(exits))
+
+    next_blocked = blocked | {start}
+    return len(exits) + 0.8 * max(
+        _route_horizon_score(board, destination, next_blocked, depth - 1, deadline)
+        for destination in exits
+    )
+
+
 def _distances(
     board, start, blocked: set[tuple[int, int]], deadline: float
 ) -> dict[tuple[int, int], int]:
@@ -345,6 +450,40 @@ def _distances(
                 distances[nxt] = distances[cell] + 1
                 queue.append(nxt)
     return distances
+
+
+def _possible_opponent_positions(
+    state: TurnState,
+    match_state: dict,
+    blocked: set[tuple[int, int]],
+) -> set[tuple[int, int]]:
+    """Project a recent sighting through legal cells, excluding visible locations."""
+    board = state.board
+    last_seen = match_state.get("opp_last_seen", board.opp_last_seen)
+    last_seen_turn = match_state.get("opp_last_seen_turn", 0)
+    if not isinstance(last_seen, tuple) or len(last_seen) != 2:
+        return set()
+    if not isinstance(last_seen_turn, int):
+        return set()
+
+    age = max(0, state.t - last_seen_turn)
+    if age > 6:
+        return set()
+
+    possible = {last_seen}
+    for _ in range(age):
+        possible = {
+            destination
+            for position in possible
+            for destination in _neighbors(board, position, blocked)
+        }
+        if not possible:
+            break
+    return {
+        position
+        for position in possible
+        if not board.in_vision(*position)
+    }
 
 
 def _opponent_targets(state: TurnState) -> set[tuple[int, int]]:

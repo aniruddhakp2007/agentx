@@ -7,8 +7,10 @@ from client.types import Action, PlacedBomb, TurnState, move
 import strategy
 from strategy import (
     _collision_action_score,
+    _hidden_territory_advantage,
     _joint_move_score,
     _opponent_escape_analysis,
+    _possible_opponent_positions,
     evaluate_action,
 )
 
@@ -94,6 +96,88 @@ class StrategyTests(unittest.TestCase):
         action = self.evaluate(state, {"opp_last_seen": (6, 3)})
 
         self.assertEqual(action.dir, "NE")
+
+    def test_plans_past_the_locally_open_edge_route(self):
+        state = make_state(
+            pos=(7, 6),
+            obstacles={(3, 2), (5, 6)},
+            trails={
+                (1, 5), (2, 4), (2, 6), (3, 4), (3, 6), (4, 6), (5, 4),
+                (5, 7), (6, 4), (6, 6), (7, 4),
+            },
+            pickup=True,
+        )
+        state.t = 9
+        state.board.visited_vision = {
+            (row, col)
+            for row in range(state.board.size)
+            for col in range(state.board.size)
+            if abs(row - 7) <= 2 and abs(col - 6) <= 2
+        }
+
+        action = self.evaluate(
+            state,
+            {"opp_last_seen": (5, 4), "opp_last_seen_turn": 1},
+        )
+
+        self.assertEqual(action.dir, "W")
+
+    def test_hidden_opponent_belief_keeps_stale_unseen_cells_only(self):
+        state = make_state(pos=(4, 4))
+        state.t = 4
+        blocked = set(state.board.obstacles) | set(state.board.trails) | {state.pos}
+
+        possible = _possible_opponent_positions(
+            state,
+            {"opp_last_seen": (4, 8), "opp_last_seen_turn": 0},
+            blocked,
+        )
+
+        self.assertTrue(possible)
+        self.assertTrue(all(not state.board.in_vision(*pos) for pos in possible))
+
+    def test_last_seen_opponent_cell_remains_a_distance_source(self):
+        state = make_state(pos=(4, 4))
+        opponent = (4, 8)
+        blocked = {state.pos, opponent}
+        original_distances = strategy._multi_source_distances
+
+        def verify_sources(board, starts, distance_blocked, deadline):
+            self.assertEqual(starts, {opponent})
+            self.assertNotIn(opponent, distance_blocked)
+            return original_distances(board, starts, distance_blocked, deadline)
+
+        with patch.object(
+            strategy,
+            "_multi_source_distances",
+            side_effect=verify_sources,
+        ):
+            _hidden_territory_advantage(
+                state.board,
+                (4, 3),
+                {opponent},
+                blocked,
+                perf_counter() + 0.5,
+            )
+
+    def test_hidden_opponent_map_belief_changes_move_selection(self):
+        obstacles = {
+            (0, 3), (0, 6), (0, 8), (1, 6), (3, 2), (4, 2), (5, 3),
+            (6, 2), (6, 8), (7, 1), (7, 2), (8, 0), (8, 3), (8, 8),
+        }
+        state = make_state(pos=(4, 4), obstacles=obstacles)
+        state.t = 1
+        baseline = self.evaluate(state)
+
+        with patch.object(
+            strategy,
+            "_possible_opponent_positions",
+            return_value={(4, 7)},
+        ):
+            informed_action = self.evaluate(state)
+
+        self.assertEqual(baseline.dir, "NE")
+        self.assertEqual(informed_action.dir, "E")
 
     def test_returns_fallback_when_deadline_has_expired(self):
         state = make_state(pos=(4, 4))
