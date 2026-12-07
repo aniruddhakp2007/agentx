@@ -3,7 +3,11 @@ from time import perf_counter
 
 from client.board import BoardState
 from client.types import Action, PlacedBomb, TurnState, move
-from strategy import _opponent_escape_analysis, evaluate_action
+from strategy import (
+    _collision_action_score,
+    _opponent_escape_analysis,
+    evaluate_action,
+)
 
 
 def make_state(
@@ -119,6 +123,46 @@ class StrategyTests(unittest.TestCase):
         action = self.evaluate(state)
 
         self.assertNotEqual(action.dir, "E")
+
+    def test_collision_scores_forced_win_loss_and_draw(self):
+        pos = (4, 4)
+        opp = (4, 6)
+        contested = (4, 5)
+
+        def score_for(passable):
+            obstacles = {
+                (row, col)
+                for row in range(9)
+                for col in range(9)
+                if (row, col) not in passable
+            }
+            state = make_state(pos=pos, opp=opp, obstacles=obstacles)
+            return _collision_action_score(
+                state,
+                contested,
+                perf_counter() + 0.5,
+            )
+
+        self.assertEqual(score_for({pos, opp, contested, (3, 4)}), float("inf"))
+        self.assertEqual(score_for({pos, opp, contested, (3, 6)}), float("-inf"))
+        self.assertEqual(score_for({pos, opp, contested}), 0.0)
+
+    def test_selects_forced_win_from_opponent_collision(self):
+        pos = (4, 4)
+        opp = (4, 6)
+        contested = (4, 5)
+        passable = {pos, opp, contested, (3, 4)}
+        obstacles = {
+            (row, col)
+            for row in range(9)
+            for col in range(9)
+            if (row, col) not in passable
+        }
+        state = make_state(pos=pos, opp=opp, obstacles=obstacles)
+
+        action = self.evaluate(state)
+
+        self.assertEqual(action.dir, "E")
 
 
 if __name__ == "__main__":

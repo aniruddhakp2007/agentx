@@ -90,19 +90,16 @@ def _evaluate_action(
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a
             # reason to enter a poor or constrained region.
-            score += 3.0
-
-        if destination in enemy_targets:
-            # Both agents choosing the same empty square means neither moves.
-            score -= 5.0
+            score += -3.0 if destination in enemy_targets else 3.0
 
         if board.opp is not None and enemy_targets:
-            # Maximize our share of reachable territory under the opponent's
-            # strongest plausible simultaneous first move.
-            territory = float("inf")
+            # Score each opponent response, including the actual collision state.
+            response_scores = []
             for enemy_destination in enemy_targets:
                 if enemy_destination == destination:
-                    advantage = -8.0
+                    response_scores.append(
+                        _collision_action_score(state, destination, deadline)
+                    )
                 else:
                     after_move_walls = (
                         set(board.obstacles)
@@ -116,8 +113,8 @@ def _evaluate_action(
                         after_move_walls,
                         deadline,
                     )
-                territory = min(territory, advantage)
-            score += 0.55 * territory
+                    response_scores.append(score + 0.55 * advantage)
+            score = min(response_scores)
 
         if state.placed is not None:
             distance = _chebyshev(destination, state.placed.pos)
@@ -217,6 +214,58 @@ def _territory_advantage(
                 weight = 0.55
             advantage += share * weight
     return advantage
+
+
+def _collision_action_score(
+    state: TurnState,
+    contested: tuple[int, int],
+    deadline: float,
+) -> float:
+    """Score the resulting state when both players collide and remain in place."""
+    board = state.board
+    opponent = board.opp
+    if opponent is None:
+        return 0.0
+
+    blocked = set(board.obstacles) | set(board.trails) | {contested}
+    if state.placed is not None:
+        blocked.add(state.placed.pos)
+
+    own_exits = _neighbor_count(board, board.pos, blocked | {opponent})
+    opponent_exits = _neighbor_count(board, opponent, blocked | {board.pos})
+    if state.placed is None:
+        if own_exits == 0:
+            return 0.0 if opponent_exits == 0 else float("-inf")
+        if opponent_exits == 0:
+            return float("inf")
+
+    occupied = blocked | {board.pos, opponent}
+    first_space = _reachable_space(board, board.pos, occupied, deadline)
+    future_best = 0.0
+    for next_pos in _neighbors(board, board.pos, occupied):
+        _check_deadline(deadline)
+        next_blocked = occupied | {next_pos}
+        next_space = _reachable_space(board, next_pos, next_blocked, deadline)
+        value = next_space + 2.4 * _neighbor_count(board, next_pos, next_blocked)
+        future_best = max(future_best, value)
+
+    advantage = _territory_advantage(
+        board,
+        board.pos,
+        opponent,
+        occupied,
+        deadline,
+    )
+    score = (
+        0.22 * first_space
+        + future_best
+        + 1.8 * own_exits
+        + 0.55 * advantage
+        + 0.75 * (own_exits - opponent_exits)
+    )
+    if state.pickup and contested == CENTRE:
+        score -= 3.0
+    return score
 
 
 def _distances(

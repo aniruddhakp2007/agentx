@@ -10,6 +10,7 @@ import logging
 import time
 from typing import Any
 
+import strategy
 from agent_state import decision_budget_ms, update_match_memory
 from client import Action, EndInfo, StartInfo, TurnState, move, run_agent
 from client.types import Direction
@@ -97,8 +98,8 @@ def _evaluate_action(
     fallback: Action,
     deadline: float,
 ) -> Action:
-    """Strategy extension point; Person 2 can score actions within this budget."""
-    return fallback
+    """Delegate action selection to the strategy within the supplied budget."""
+    return strategy.evaluate_action(state, match_state, legal, fallback, deadline)
 
 
 def on_match_end(

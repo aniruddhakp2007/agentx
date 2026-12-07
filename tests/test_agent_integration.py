@@ -73,6 +73,29 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(wire_action["op"], "act")
         self.assertIn(wire_action["move"], state.board.legal_moves())
 
+    def test_strategy_hook_receives_contract_and_action_is_used(self):
+        state = make_turn_state()
+        legal = state.board.legal_moves()
+        match_state = {"turn_timeout_ms": 3000, "tracked_bomb_pos": None}
+        expected = move(legal[-1])
+
+        with (
+            patch("play.time.perf_counter", side_effect=[100.0, 100.1]),
+            patch("play.strategy.evaluate_action", return_value=expected) as evaluator,
+        ):
+            action = on_turn(state, match_state, {})
+
+        self.assertEqual(action, expected)
+        evaluator.assert_called_once()
+        passed_state, passed_memory, passed_legal, fallback, deadline = (
+            evaluator.call_args.args
+        )
+        self.assertIs(passed_state, state)
+        self.assertIs(passed_memory, match_state)
+        self.assertEqual(passed_legal, legal)
+        self.assertEqual(fallback, move(legal[0]))
+        self.assertAlmostEqual(deadline, 102.3)
+
     def test_turn_without_legal_moves_surfaces_protocol_error(self):
         state = make_turn_state(
             pos=(0, 0),
@@ -104,10 +127,53 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(action.kind, "MOVE")
         self.assertIn(action.dir, state.board.legal_moves())
 
+    def test_strategy_timeout_uses_fallback(self):
+        state = make_turn_state(pos=(0, 0), obstacles={(0, 1)})
+
+        with patch("play.strategy.evaluate_action", side_effect=TimeoutError):
+            action = on_turn(state, {"turn_timeout_ms": 3000}, {})
+
+        self.assertEqual(action.kind, "MOVE")
+        self.assertIn(action.dir, state.board.legal_moves())
+
     def test_invalid_strategy_bomb_uses_fallback(self):
         state = make_turn_state(pos=(0, 0), obstacles={(0, 1)})
 
         with patch("play._evaluate_action", return_value=place_bomb(2)):
+            action = on_turn(state, {"turn_timeout_ms": 3000}, {})
+
+        self.assertEqual(action.kind, "MOVE")
+        self.assertIn(action.dir, state.board.legal_moves())
+
+    def test_valid_strategy_bomb_is_accepted_and_tracked(self):
+        state = make_turn_state()
+        state.has_bomb = True
+        match_state = {"turn_timeout_ms": 3000, "tracked_bomb_pos": None}
+
+        with patch("play.strategy.evaluate_action", return_value=place_bomb(3)):
+            action = on_turn(state, match_state, {})
+
+        self.assertEqual(action, place_bomb(3))
+        self.assertEqual(match_state["tracked_bomb_pos"], state.pos)
+
+    def test_invalid_strategy_bomb_countdown_uses_fallback(self):
+        state = make_turn_state()
+        state.has_bomb = True
+        invalid_action = Action(kind="BOMB", cd=9)
+        match_state = {"turn_timeout_ms": 3000, "tracked_bomb_pos": None}
+
+        with patch("play.strategy.evaluate_action", return_value=invalid_action):
+            action = on_turn(state, match_state, {})
+
+        self.assertEqual(action.kind, "MOVE")
+        self.assertIn(action.dir, state.board.legal_moves())
+        self.assertIsNone(match_state["tracked_bomb_pos"])
+
+    def test_illegal_strategy_move_uses_fallback(self):
+        state = make_turn_state(pos=(0, 0), obstacles={(0, 1)})
+        invalid_action = Action(kind="MOVE", dir="E")
+
+        with patch("play.strategy.evaluate_action", return_value=invalid_action):
             action = on_turn(state, {"turn_timeout_ms": 3000}, {})
 
         self.assertEqual(action.kind, "MOVE")
