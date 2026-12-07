@@ -86,6 +86,11 @@ compares remaining territory and exits. When two moves have the same worst
 response, it prefers the one with the better average response and more
 first-step room.
 
+Outcome-only records from the first two reported mock-server matches are in
+`training/match_results.jsonl`. They can support win-rate tracking, but are not
+reinforcement-learning episodes: per-turn observations, chosen actions, and
+rewards were not recorded.
+
 ## Local Match Viewer
 
 While `play.py` is running, open `http://127.0.0.1:3000` (or the port logged at startup) to inspect:
