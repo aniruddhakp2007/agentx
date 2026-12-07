@@ -87,6 +87,9 @@ response, it prefers the one with the better average response and more
 first-step room. The evaluator also rewards a two-step escape-route reserve,
 favoring moves that preserve multiple exits after the next move over fragile
 corridors with more speculative reachable area.
+When the opponent is visible, it penalizes committing to the outer two board
+rings if an inward legal move remains, while still allowing an edge route when
+the interior is blocked.
 When a bomb is available, a fresh heading into the blast zone from a corridor
 with at most two exits can trigger a 2- or 3-turn trap only if a trail-aware
 search finds no opponent escape before detonation and confirms our own safe

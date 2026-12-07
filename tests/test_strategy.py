@@ -13,6 +13,7 @@ from strategy import (
     _opponent_escape_analysis,
     _possible_opponent_positions,
     _opponent_trail_escape_analysis,
+    _perimeter_commitment_penalty,
     _select_start_strategy,
     evaluate_action,
 )
@@ -183,6 +184,47 @@ class StrategyTests(unittest.TestCase):
         action = self.evaluate(state)
 
         self.assertEqual(action.dir, "W")
+
+    def test_avoids_outer_edge_commitment_when_an_inner_route_is_available(self):
+        state = make_state(
+            t=11,
+            pos=(1, 7),
+            opp=(2, 7),
+            obstacles={(3, 0), (3, 6), (5, 2), (5, 8)},
+            trails={
+                (0, 2), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6),
+                (2, 2), (2, 4), (3, 2), (3, 7), (4, 3), (4, 5),
+            },
+            pickup=True,
+        )
+        state.board.visited_vision = {
+            (row, col)
+            for row, end in enumerate((9, 9, 9, 9, 7, 6, 6))
+            for col in range(1 if row == 6 else 0, end)
+        }
+        match_state = {
+            "start_strategy": "territory",
+            "opp_last_seen": (3, 7),
+            "opp_last_seen_turn": 10,
+            "opp_last_motion": (-1, 0),
+            "opp_motion_turn": 11,
+            "opp_motion_pattern": "single",
+        }
+
+        action = self.evaluate(state, match_state)
+
+        self.assertEqual(action.dir, "SW")
+
+    def test_keeps_perimeter_moves_when_no_inward_move_is_legal(self):
+        state = make_state(pos=(0, 0), opp=(8, 8))
+        legal = state.board.legal_moves()
+
+        for direction in legal:
+            destination = state.board.simulate_move(direction)
+            self.assertEqual(
+                _perimeter_commitment_penalty(state.board, destination, legal),
+                0.0,
+            )
 
     def test_avoids_a_plausible_hidden_opponent_approach(self):
         state = make_state(

@@ -268,6 +268,15 @@ def _evaluate_action(
                 score -= penalty
                 average_response_score -= penalty
 
+        if score < 10000.0:
+            perimeter_penalty = _perimeter_commitment_penalty(
+                board,
+                destination,
+                legal,
+            )
+            score -= perimeter_penalty
+            average_response_score -= perimeter_penalty
+
         # Preserve maximin as the primary objective; prefer the better average
         # response and larger first-step room only when worst cases tie.
         score_key = (score, average_response_score, first_space)
@@ -404,6 +413,35 @@ def _start_strategy_bonus(
     if profile == "corridor":
         return 1.5 * route_quality + 1.5 * sustained_exits
     return 0.0
+
+
+def _perimeter_commitment_penalty(
+    board,
+    destination: tuple[int, int],
+    legal: list[Direction],
+) -> float:
+    """Discourage entering the outer two rings while an inward move remains."""
+    if board.opp is None:
+        return 0.0
+
+    row, col = destination
+    depth = min(row, col, board.size - 1 - row, board.size - 1 - col)
+    if depth >= 2:
+        return 0.0
+
+    has_interior_alternative = any(
+        (target := board.simulate_move(direction)) is not None
+        and min(
+            target[0],
+            target[1],
+            board.size - 1 - target[0],
+            board.size - 1 - target[1],
+        ) >= 2
+        for direction in legal
+    )
+    if not has_interior_alternative:
+        return 0.0
+    return 48.0 if depth == 0 else 24.0
 
 
 def _opening_strategy_bonus(
