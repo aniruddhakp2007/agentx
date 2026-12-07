@@ -80,6 +80,11 @@ movement action, an eligible bomb action, or the supplied fallback.
 For visible opponents, it evaluates the worst plausible simultaneous response.
 Shared destinations are scored as collisions—both players stay put and the
 contested square becomes blocked—rather than as successful movement.
+For other joint moves, it treats both prior positions as trails and both
+destinations as occupied, checks immediate no-exit wins/losses/draws, then
+compares remaining territory and exits. When two moves have the same worst
+response, it prefers the one with the better average response and more
+first-step room.
 
 ## Local Match Viewer
 
