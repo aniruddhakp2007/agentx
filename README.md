@@ -103,6 +103,8 @@ change the policy automatically.
 
 ## Local Match Viewer
 
-While `play.py` is running, open `http://127.0.0.1:3000` (or the port logged at startup) to inspect:
+The local viewer opens automatically when `play.py` starts. If your system cannot
+launch a browser, open the URL logged at startup (usually `http://127.0.0.1:3000`)
+while the agent is running to inspect:
 - 9x9 grid with bright 5x5 fog-of-war vision box and dimmed remembered trails/cells
 - Turn scrubber, HUD (turn, strikes, bomb status, match result), and live event log

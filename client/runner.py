@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import signal
+import webbrowser
 from collections.abc import Callable
 from typing import Any
 
@@ -33,6 +34,16 @@ async def _maybe_await(result: Any) -> Any:
     if inspect.isawaitable(result):
         return await result
     return result
+
+
+def _open_viewer(url: str) -> None:
+    try:
+        browser_opened = webbrowser.open(url)
+    except (OSError, webbrowser.Error) as exc:
+        print(f"[viewer] Could not open a browser automatically ({exc}); open {url} manually.")
+        return
+    if not browser_opened:
+        print(f"[viewer] Could not open a browser automatically; open {url} manually.")
 
 
 def _parse_start(msg: dict[str, Any]) -> StartInfo:
@@ -110,7 +121,9 @@ async def _run_loop(
     viewer = LocalViewer(port=config.viewer_port)
     bound_port = viewer.start()
     if bound_port is not None:
-        print(f"[viewer] Listening at http://127.0.0.1:{bound_port}/")
+        viewer_url = f"http://127.0.0.1:{bound_port}/"
+        print(f"[viewer] Listening at {viewer_url}")
+        _open_viewer(viewer_url)
     else:
         print("[viewer] Disabled (VIEWER_PORT=0 or no available port)")
     viewer.set_mode(config.mode)
