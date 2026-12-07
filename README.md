@@ -64,6 +64,8 @@ Edit `play.py` and implement:
 doing any strategy work. `agent_state.py` supplements the SDK's 5×5 board memory
 with the opponent's last visible position and known bomb-blast trail clearing.
 Fixed obstacles remain blocked after a blast.
+The entry point also filters moves onto an active bomb tile, which the SDK's
+movement helper does not exclude, before choosing the fallback.
 
 The event deadline is 3 seconds. `decision_budget_ms` caps strategy evaluation at
 2.3 seconds and reserves 150 ms for action serialization and response handling.

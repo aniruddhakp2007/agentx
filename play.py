@@ -46,7 +46,16 @@ def on_turn(
     _tournament_state: dict[str, Any],
 ) -> Action:
     """Return a known-legal action, with a fast fallback prepared first."""
-    legal = state.board.legal_moves()
+    legal = []
+    for direction in state.board.legal_moves():
+        destination = state.board.simulate_move(direction)
+        if destination is None:
+            continue
+        # The SDK move list does not account for an active bomb's occupied tile.
+        if state.placed is not None and destination == state.placed.pos:
+            continue
+        legal.append(direction)
+
     if not legal:
         raise RuntimeError("Received a turn with no legal movement action")
 

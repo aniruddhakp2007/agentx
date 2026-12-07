@@ -127,6 +127,23 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(action.kind, "MOVE")
         self.assertIn(action.dir, state.board.legal_moves())
 
+    def test_timeout_fallback_excludes_active_bomb_square(self):
+        state = make_turn_state(
+            pos=(4, 4),
+            placed=PlacedBomb(pos=(4, 5), pt=2, cd=3),
+        )
+        sdk_legal = state.board.legal_moves()
+        self.assertIn("E", sdk_legal)
+
+        with patch("play._evaluate_action", side_effect=TimeoutError) as evaluator:
+            action = on_turn(state, {"turn_timeout_ms": 3000}, {})
+
+        passed_legal = evaluator.call_args.args[2]
+        fallback = evaluator.call_args.args[3]
+        self.assertNotIn("E", passed_legal)
+        self.assertNotEqual(fallback, move("E"))
+        self.assertEqual(action, fallback)
+
     def test_strategy_timeout_uses_fallback(self):
         state = make_turn_state(pos=(0, 0), obstacles={(0, 1)})
 
