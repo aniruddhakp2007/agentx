@@ -37,6 +37,9 @@ def setup_match(
         "turn_timeout_ms": start.turn_timeout_ms,
         "opp_last_seen": start.opp_start,
         "opp_last_seen_turn": 0,
+        "player_start": start.pos,
+        "opponent_observed_pos": start.opp_start,
+        "opponent_observed_turn": 0,
         "tracked_bomb_pos": None,
         "_training_episode": new_episode_context(start),
     }
@@ -61,6 +64,7 @@ def on_turn(
         raise RuntimeError("Received a turn with no legal movement action")
 
     fallback = move(legal[0])
+    strategy.observe_opponent(state, match_state)
     update_match_memory(state, match_state)
 
     budget_ms = decision_budget_ms(match_state)

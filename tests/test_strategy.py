@@ -17,6 +17,7 @@ from strategy import (
 
 def make_state(
     *,
+    t=4,
     pos=(4, 4),
     opp=None,
     obstacles=(),
@@ -34,7 +35,7 @@ def make_state(
     )
     board.mark_vision(pos)
     return TurnState(
-        t=4,
+        t=t,
         pos=pos,
         opp=opp,
         trails=list(trails),
@@ -59,8 +60,12 @@ class StrategyTests(unittest.TestCase):
             perf_counter() + 0.5,
         )
         self.assertIsInstance(action, Action)
-        self.assertEqual(action.kind, "MOVE")
-        self.assertIn(action.dir, legal)
+        if action.kind == "MOVE":
+            self.assertIn(action.dir, legal)
+        else:
+            self.assertEqual(action.kind, "BOMB")
+            self.assertTrue(state.has_bomb)
+            self.assertIn(action.cd, (2, 3, 4, 5))
         return action
 
     def test_chooses_only_from_legal_moves(self):
@@ -257,6 +262,150 @@ class StrategyTests(unittest.TestCase):
         action = self.evaluate(state)
 
         self.assertEqual(action.kind, "MOVE")
+
+    def test_uses_bomb_when_opponent_is_trapped_and_escape_is_safe(self):
+        passable = {(4, 4), (4, 5), (3, 5), (3, 4), (5, 3), (6, 2)}
+        obstacles = {
+            (row, col)
+            for row in range(9)
+            for col in range(9)
+            if (row, col) not in passable
+        }
+        state = make_state(
+            pos=(4, 4),
+            opp=(4, 5),
+            obstacles=obstacles,
+            has_bomb=True,
+        )
+
+        action = self.evaluate(state)
+
+        self.assertEqual(action.kind, "BOMB")
+        self.assertEqual(action.cd, 2)
+
+    def test_does_not_bomb_on_open_board_with_nearby_opponent(self):
+        state = make_state(pos=(4, 4), opp=(4, 6), has_bomb=True)
+
+        action = self.evaluate(state)
+
+        self.assertEqual(action.kind, "MOVE")
+
+    def test_does_not_bomb_when_opponent_already_has_no_legal_moves(self):
+        passable = {(4, 4), (4, 6), (3, 4)}
+        obstacles = {
+            (row, col)
+            for row in range(9)
+            for col in range(9)
+            if (row, col) not in passable
+        }
+        state = make_state(
+            pos=(4, 4),
+            opp=(4, 6),
+            obstacles=obstacles,
+            has_bomb=True,
+        )
+
+        action = self.evaluate(state)
+
+        self.assertEqual(action.kind, "MOVE")
+
+    def test_bomb_clears_choke_trails_only_with_safe_escape(self):
+        pos = (4, 4)
+        opp = (0, 0)
+        trails = {(3, 3), (3, 4), (3, 5), (4, 5), (5, 3), (5, 4), (5, 5)}
+        passable = {pos, (4, 3), (3, 2), opp, (0, 1), (0, 2)} | trails
+        obstacles = {
+            (row, col)
+            for row in range(9)
+            for col in range(9)
+            if (row, col) not in passable
+        }
+        state = make_state(
+            pos=pos,
+            opp=opp,
+            obstacles=obstacles,
+            trails=trails,
+            has_bomb=True,
+        )
+
+        action = self.evaluate(state)
+
+        self.assertEqual(action.kind, "BOMB")
+        self.assertEqual(action.cd, 2)
+
+    def test_takes_forced_move_win_before_spending_bomb(self):
+        state = make_state(pos=(4, 4), opp=(0, 0), has_bomb=True)
+        with (
+            patch.object(strategy, "_opponent_targets", return_value={(0, 1)}),
+            patch.object(strategy, "_joint_move_score", return_value=10000.0),
+            patch.object(strategy, "_bomb_rescue_countdown") as bomb_rescue,
+        ):
+            action = strategy.evaluate_action(
+                state,
+                {},
+                ["N"],
+                move("N"),
+                perf_counter() + 0.5,
+            )
+
+        self.assertEqual(action, move("N"))
+        bomb_rescue.assert_not_called()
+
+    def test_keeps_bomb_when_normal_route_is_still_viable(self):
+        state = make_state(pos=(4, 4), opp=(0, 0), has_bomb=True)
+        with patch.object(strategy, "_bomb_rescue_countdown") as bomb_rescue:
+            action = strategy.evaluate_action(
+                state,
+                {},
+                ["N"],
+                move("N"),
+                perf_counter() + 0.5,
+            )
+
+        self.assertEqual(action, move("N"))
+        bomb_rescue.assert_not_called()
+
+    def test_observes_consecutive_opponent_motion_and_classifies_pressure(self):
+        memory = {
+            "player_start": (3, 4),
+            "opponent_observed_pos": (5, 4),
+            "opponent_observed_turn": 1,
+        }
+        state = make_state(t=2, pos=(3, 4), opp=(4, 4))
+
+        strategy.observe_opponent(state, memory)
+
+        self.assertEqual(memory["opp_last_motion"], (-1, 0))
+        self.assertEqual(memory["opp_opening_style"], "pressing")
+
+    def test_opening_plan_counterflanks_lateral_opponent(self):
+        memory = {
+            "player_start": (3, 4),
+            "opponent_observed_pos": (5, 4),
+            "opponent_observed_turn": 1,
+        }
+        state = make_state(t=2, pos=(3, 4), opp=(5, 5))
+
+        strategy.observe_opponent(state, memory)
+
+        self.assertEqual(memory["opp_opening_style"], "flank_right")
+        self.assertGreater(
+            strategy._opening_strategy_bonus(state, memory, (3, 3)),
+            strategy._opening_strategy_bonus(state, memory, (3, 5)),
+        )
+
+    def test_does_not_infer_opponent_motion_across_hidden_turns(self):
+        memory = {
+            "player_start": (3, 4),
+            "opponent_observed_pos": (5, 4),
+            "opponent_observed_turn": 1,
+        }
+        state = make_state(t=3, pos=(3, 4), opp=(3, 4))
+
+        strategy.observe_opponent(state, memory)
+
+        self.assertNotIn("opp_last_motion", memory)
+        self.assertNotIn("opp_opening_style", memory)
 
     def test_open_board_gives_opponent_an_escape_route(self):
         state = make_state(pos=(4, 4), opp=(4, 6), has_bomb=True)

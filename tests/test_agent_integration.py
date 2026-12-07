@@ -12,6 +12,7 @@ from play import on_match_end, on_turn, setup_match
 
 def make_turn_state(
     *,
+    t=3,
     pos=(4, 4),
     opp=None,
     trails=(),
@@ -27,7 +28,7 @@ def make_turn_state(
     )
     board.mark_vision(pos)
     return TurnState(
-        t=3,
+        t=t,
         pos=pos,
         opp=opp,
         trails=list(trails),
@@ -59,6 +60,8 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(match_state["match_id"], "match-1")
         self.assertEqual(match_state["opp_last_seen"], (4, 5))
         self.assertEqual(match_state["opp_last_seen_turn"], 0)
+        self.assertEqual(match_state["player_start"], (4, 3))
+        self.assertEqual(match_state["opponent_observed_pos"], (4, 5))
         self.assertEqual(match_state["turn_timeout_ms"], 3000)
 
     def test_decision_budget_is_bounded_and_keeps_response_margin(self):
@@ -142,6 +145,29 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(turn["action"]["direction"], "N")
         self.assertIn("legal_actions", turn)
         self.assertEqual(turn["observation"]["pos"], [4, 4])
+
+    def test_on_turn_tracks_consecutive_opponent_motion_before_memory_update(self):
+        start = StartInfo(
+            match_id="match-opponent-motion",
+            resume_token="resume",
+            you="A",
+            size=9,
+            pos=(3, 4),
+            opp_start=(5, 4),
+            obstacles=[],
+            turn_timeout_ms=3000,
+            max_strikes=3,
+        )
+        match_state = setup_match(start, {})
+        first = make_turn_state(t=1, pos=(3, 4), opp=(5, 4))
+        second = make_turn_state(t=2, pos=(3, 4), opp=(4, 4))
+
+        with patch("play.strategy.evaluate_action", return_value=move("N")):
+            on_turn(first, match_state, {})
+            on_turn(second, match_state, {})
+
+        self.assertEqual(match_state["opp_last_motion"], (-1, 0))
+        self.assertEqual(match_state["opp_opening_style"], "pressing")
 
     def test_timeout_fallback_is_still_recorded_for_training(self):
         state = make_turn_state()
