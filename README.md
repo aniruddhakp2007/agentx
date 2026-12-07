@@ -84,7 +84,22 @@ For other joint moves, it treats both prior positions as trails and both
 destinations as occupied, checks immediate no-exit wins/losses/draws, then
 compares remaining territory and exits. When two moves have the same worst
 response, it prefers the one with the better average response and more
-first-step room.
+first-step room. The evaluator also rewards a two-step escape-route reserve,
+favoring moves that preserve multiple exits after the next move over fragile
+corridors with more speculative reachable area.
+
+Outcome-only records from the first two reported mock-server matches are in
+`training/match_results.jsonl`. They can support win-rate tracking, but are not
+reinforcement-learning episodes: per-turn observations, chosen actions, and
+rewards were not recorded.
+
+Completed matches now append one JSONL episode to the local, git-ignored
+`training/episodes.jsonl`. Each turn stores the agent-visible board memory,
+legal actions, chosen action, and a reward; the final turn gets the terminal
+reward (`+1` win, `0` draw, `-1` loss). No resume token, raw protocol message,
+or hidden server state is logged. Episodes are written when a match ends, so an
+interrupted match may not be saved. This collects data; it does not train or
+change the policy automatically.
 
 ## Local Match Viewer
 

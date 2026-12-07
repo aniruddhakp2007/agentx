@@ -75,10 +75,15 @@ def _evaluate_action(
             second_blocked = blocked | {destination}
             future_best = 0.0
             future_exists = False
+            sustained_exits = 0
             for next_pos in _neighbors(board, destination, second_blocked):
                 _check_deadline(deadline)
                 future_exists = True
                 next_exits = _neighbor_count(board, next_pos, second_blocked)
+                sustained_exits = max(
+                    sustained_exits,
+                    min(first_exits, next_exits),
+                )
                 next_blocked = second_blocked | {next_pos}
                 next_space = _reachable_space(board, next_pos, next_blocked, deadline)
                 value = next_space + 2.4 * next_exits
@@ -87,6 +92,7 @@ def _evaluate_action(
 
             score = 0.22 * first_space + (future_best if future_exists else -100.0)
             score += 1.8 * first_exits
+            score += 4.0 * sustained_exits
 
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a
@@ -267,6 +273,7 @@ def _collision_action_score(
         + 1.8 * own_exits
         + 0.55 * advantage
         + 0.75 * (own_exits - opponent_exits)
+        + 4.0 * _escape_route_reserve(board, board.pos, occupied, own_exits, deadline)
     )
     if state.pickup and contested == CENTRE:
         score -= 3.0
@@ -299,7 +306,30 @@ def _joint_move_score(
             return 10000.0
 
     advantage = _territory_advantage(board, ours, theirs, blocked, deadline)
-    return baseline_score + 0.55 * advantage + 1.8 * (our_exits - their_exits)
+    route_reserve = _escape_route_reserve(board, ours, blocked, our_exits, deadline)
+    return (
+        baseline_score
+        + 0.55 * advantage
+        + 1.8 * (our_exits - their_exits)
+        + 4.0 * route_reserve
+    )
+
+
+def _escape_route_reserve(
+    board,
+    start: tuple[int, int],
+    blocked: set[tuple[int, int]],
+    first_exits: int,
+    deadline: float,
+) -> int:
+    """Measure exits that remain after taking one of the current exits."""
+    best_reserve = 0
+    for next_pos in _neighbors(board, start, blocked):
+        _check_deadline(deadline)
+        next_blocked = blocked | {start, next_pos}
+        next_exits = _neighbor_count(board, next_pos, next_blocked)
+        best_reserve = max(best_reserve, min(first_exits, next_exits))
+    return best_reserve
 
 
 def _distances(
