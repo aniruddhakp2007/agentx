@@ -73,7 +73,13 @@ error (`ArithmeticError`, `AssertionError`, `AttributeError`, `IndexError`,
 its budget, or returns an invalid action, the agent logs the issue and uses its
 precomputed legal fallback. Other exceptions remain visible instead of being
 silently swallowed. The evaluator should check the deadline during its search
-because synchronous Python work cannot be forcibly interrupted.
+because synchronous Python work cannot be forcibly interrupted. `play.py`
+delegates to `strategy.evaluate_action(state, match_state, legal, fallback,
+deadline)`; the strategy receives the same deadline and must return a legal
+movement action, an eligible bomb action, or the supplied fallback.
+For visible opponents, it evaluates the worst plausible simultaneous response.
+Shared destinations are scored as collisions—both players stay put and the
+contested square becomes blocked—rather than as successful movement.
 
 ## Local Match Viewer
 
