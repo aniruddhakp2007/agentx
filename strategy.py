@@ -37,7 +37,7 @@ def _evaluate_action(
     _check_deadline(deadline)
 
     best_action = fallback
-    best_score = float("-inf")
+    best_key = (float("-inf"), float("-inf"), float("-inf"))
     blocked = set(board.obstacles) | set(board.trails) | {board.pos}
     if state.placed is not None:
         blocked.add(state.placed.pos)
@@ -66,6 +66,7 @@ def _evaluate_action(
             continue
 
         first_exits = _neighbor_count(board, destination, blocked)
+        first_space = 0.0
         if first_exits == 0:
             score = -1000.0
         else:
@@ -93,36 +94,40 @@ def _evaluate_action(
             score += -3.0 if destination in enemy_targets else 3.0
 
         if board.opp is not None and enemy_targets:
-            # Score each opponent response, including the actual collision state.
             response_scores = []
             for enemy_destination in enemy_targets:
+                _check_deadline(deadline)
                 if enemy_destination == destination:
                     response_scores.append(
                         _collision_action_score(state, destination, deadline)
                     )
                 else:
-                    after_move_walls = (
-                        set(board.obstacles)
-                        | set(board.trails)
-                        | {board.pos, board.opp}
+                    response_scores.append(
+                        _joint_move_score(
+                            state,
+                            destination,
+                            enemy_destination,
+                            score,
+                            deadline,
+                        )
                     )
-                    advantage = _territory_advantage(
-                        board,
-                        destination,
-                        enemy_destination,
-                        after_move_walls,
-                        deadline,
-                    )
-                    response_scores.append(score + 0.55 * advantage)
             score = min(response_scores)
+            average_response_score = sum(response_scores) / len(response_scores)
+        else:
+            average_response_score = score
 
         if state.placed is not None:
             distance = _chebyshev(destination, state.placed.pos)
             if distance <= 1:
-                score -= _active_bomb_penalty(state)
+                penalty = _active_bomb_penalty(state)
+                score -= penalty
+                average_response_score -= penalty
 
-        if score > best_score:
-            best_score = score
+        # Preserve maximin as the primary objective; prefer the better average
+        # response and larger first-step room only when worst cases tie.
+        score_key = (score, average_response_score, first_space)
+        if score_key > best_key:
+            best_key = score_key
             best_action = move(direction)
 
     # Only spend the bomb when the opponent is visible, has no possible escape
@@ -235,9 +240,9 @@ def _collision_action_score(
     opponent_exits = _neighbor_count(board, opponent, blocked | {board.pos})
     if state.placed is None:
         if own_exits == 0:
-            return 0.0 if opponent_exits == 0 else float("-inf")
+            return 0.0 if opponent_exits == 0 else -10000.0
         if opponent_exits == 0:
-            return float("inf")
+            return 10000.0
 
     occupied = blocked | {board.pos, opponent}
     first_space = _reachable_space(board, board.pos, occupied, deadline)
@@ -266,6 +271,35 @@ def _collision_action_score(
     if state.pickup and contested == CENTRE:
         score -= 3.0
     return score
+
+
+def _joint_move_score(
+    state: TurnState,
+    ours: tuple[int, int],
+    theirs: tuple[int, int],
+    baseline_score: float,
+    deadline: float,
+) -> float:
+    """Score one non-collision simultaneous response after both moves resolve."""
+    board = state.board
+    blocked = (
+        set(board.obstacles)
+        | set(board.trails)
+        | {board.pos, board.opp, ours, theirs}
+    )
+    if state.placed is not None:
+        blocked.add(state.placed.pos)
+
+    our_exits = _neighbor_count(board, ours, blocked)
+    their_exits = _neighbor_count(board, theirs, blocked)
+    if state.placed is None:
+        if our_exits == 0:
+            return 0.0 if their_exits == 0 else -10000.0
+        if their_exits == 0:
+            return 10000.0
+
+    advantage = _territory_advantage(board, ours, theirs, blocked, deadline)
+    return baseline_score + 0.55 * advantage + 1.8 * (our_exits - their_exits)
 
 
 def _distances(

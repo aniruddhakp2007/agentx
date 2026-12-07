@@ -1,10 +1,13 @@
 import unittest
 from time import perf_counter
+from unittest.mock import patch
 
 from client.board import BoardState
 from client.types import Action, PlacedBomb, TurnState, move
+import strategy
 from strategy import (
     _collision_action_score,
+    _joint_move_score,
     _opponent_escape_analysis,
     evaluate_action,
 )
@@ -143,9 +146,59 @@ class StrategyTests(unittest.TestCase):
                 perf_counter() + 0.5,
             )
 
-        self.assertEqual(score_for({pos, opp, contested, (3, 4)}), float("inf"))
-        self.assertEqual(score_for({pos, opp, contested, (3, 6)}), float("-inf"))
+        self.assertEqual(score_for({pos, opp, contested, (3, 4)}), 10000.0)
+        self.assertEqual(score_for({pos, opp, contested, (3, 6)}), -10000.0)
         self.assertEqual(score_for({pos, opp, contested}), 0.0)
+
+    def test_joint_response_scores_immediate_survival_outcomes(self):
+        pos = (4, 3)
+        opp = (4, 6)
+        our_destination = (4, 4)
+        their_destination = (4, 5)
+
+        def score_for(passable):
+            obstacles = {
+                (row, col)
+                for row in range(9)
+                for col in range(9)
+                if (row, col) not in passable
+            }
+            state = make_state(pos=pos, opp=opp, obstacles=obstacles)
+            return _joint_move_score(
+                state,
+                our_destination,
+                their_destination,
+                250.0,
+                perf_counter() + 0.5,
+            )
+
+        shared = {pos, opp, our_destination, their_destination}
+        self.assertEqual(score_for(shared | {(3, 3)}), 10000.0)
+        self.assertEqual(score_for(shared | {(3, 6)}), -10000.0)
+        self.assertEqual(score_for(shared), 0.0)
+
+    def test_prefers_better_average_when_worst_response_ties(self):
+        state = make_state(pos=(4, 4), opp=(0, 0))
+        enemy_targets = {(0, 1), (1, 0)}
+
+        def response_score(_state, ours, theirs, _baseline, _deadline):
+            if ours == (3, 4):
+                return 0.0 if theirs == (0, 1) else 10.0
+            return 0.0 if theirs == (0, 1) else 4.0
+
+        with (
+            patch.object(strategy, "_opponent_targets", return_value=enemy_targets),
+            patch.object(strategy, "_joint_move_score", side_effect=response_score),
+        ):
+            action = strategy.evaluate_action(
+                state,
+                {},
+                ["N", "E"],
+                move("E"),
+                perf_counter() + 0.5,
+            )
+
+        self.assertEqual(action, move("N"))
 
     def test_selects_forced_win_from_opponent_collision(self):
         pos = (4, 4)
