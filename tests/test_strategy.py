@@ -13,6 +13,7 @@ from strategy import (
     _opponent_escape_analysis,
     _possible_opponent_positions,
     _opponent_trail_escape_analysis,
+    _select_start_strategy,
     evaluate_action,
 )
 
@@ -95,6 +96,42 @@ class StrategyTests(unittest.TestCase):
         state = make_state(pos=(4, 4), opp=(4, 6), obstacles={(3, 4), (5, 4)})
 
         self.evaluate(state)
+
+    def test_selects_strategy_profile_from_start_map_shape(self):
+        deadline = perf_counter() + 0.5
+        open_map = make_state(t=1, pos=(4, 4), opp=(0, 0))
+        corridor_cells = {(4, 4), (3, 4), (5, 4), (0, 0)}
+        corridor_obstacles = {
+            (row, col)
+            for row in range(9)
+            for col in range(9)
+            if (row, col) not in corridor_cells
+        }
+        corridor_map = make_state(
+            t=1,
+            pos=(4, 4),
+            opp=(0, 0),
+            obstacles=corridor_obstacles,
+        )
+        balanced_map = make_state(
+            t=1,
+            pos=(4, 4),
+            opp=(0, 0),
+            obstacles={(3, 3), (3, 4), (3, 5), (4, 3)},
+        )
+
+        self.assertEqual(
+            _select_start_strategy(open_map, {}, deadline)[0],
+            "territory",
+        )
+        self.assertEqual(
+            _select_start_strategy(corridor_map, {}, deadline)[0],
+            "corridor",
+        )
+        self.assertEqual(
+            _select_start_strategy(balanced_map, {}, deadline)[0],
+            "balanced",
+        )
 
     def test_prefers_sustained_exits_in_recorded_corridor_loss(self):
         rows = [

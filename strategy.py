@@ -101,6 +101,19 @@ def _evaluate_action(
     best_action = fallback
     best_key = (float("-inf"), float("-inf"), float("-inf"))
     best_mobility_quality = float("-inf")
+    start_strategy = match_state.get("start_strategy")
+    if start_strategy not in ("corridor", "territory", "balanced"):
+        if state.t <= 1:
+            start_strategy, strategy_metrics = _select_start_strategy(
+                state,
+                match_state,
+                deadline,
+            )
+        else:
+            start_strategy, strategy_metrics = "balanced", {}
+        match_state["start_strategy"] = start_strategy
+        match_state["start_strategy_metrics"] = strategy_metrics
+
     blocked = set(board.obstacles) | set(board.trails) | {board.pos}
     if state.placed is not None:
         blocked.add(state.placed.pos)
@@ -136,6 +149,8 @@ def _evaluate_action(
         first_exits = _neighbor_count(board, destination, blocked)
         first_space = 0.0
         viable_continuations = 0
+        route_quality = 0.0
+        sustained_exits = 0
         if first_exits == 0:
             score = -1000.0
         else:
@@ -155,7 +170,6 @@ def _evaluate_action(
             second_blocked = blocked | {destination}
             future_best = 0.0
             future_exists = False
-            sustained_exits = 0
             for next_pos in _neighbors(board, destination, second_blocked):
                 _check_deadline(deadline)
                 future_exists = True
@@ -203,6 +217,13 @@ def _evaluate_action(
             if not possible_opponents:
                 # Prefer similarly valuable routes that retain multiple follow-ups.
                 score += 1.5 * min(max(viable_continuations - 1, 0), 3)
+
+        score += _start_strategy_bonus(
+            start_strategy,
+            first_space,
+            route_quality,
+            sustained_exits,
+        )
 
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a
@@ -334,6 +355,55 @@ def _bomb_trap_countdown(
         if _self_can_escape(board, countdown, opponent_positions, deadline):
             return countdown
     return None
+
+
+def _select_start_strategy(
+    state: TurnState,
+    match_state: dict,
+    deadline: float,
+) -> tuple[str, dict[str, int | None]]:
+    """Choose a map profile from start exits and the reachable obstacle region."""
+    board = state.board
+    opponent = state.opp or match_state.get(
+        "opp_last_seen",
+        board.opp_last_seen,
+    )
+    blocked = set(board.obstacles) | set(board.trails) | {board.pos}
+    if opponent is not None and opponent != board.pos:
+        blocked.add(opponent)
+
+    start_exits = _neighbor_count(board, board.pos, blocked)
+    reachable_cells = len(_distances(board, board.pos, blocked, deadline))
+    opponent_distance = (
+        _chebyshev(board.pos, opponent)
+        if isinstance(opponent, tuple) and len(opponent) == 2
+        else None
+    )
+    if start_exits <= 2 or reachable_cells <= 18:
+        profile = "corridor"
+    elif start_exits >= 5 and reachable_cells >= 42:
+        profile = "territory"
+    else:
+        profile = "balanced"
+
+    return profile, {
+        "start_exits": start_exits,
+        "reachable_cells": reachable_cells,
+        "opponent_distance": opponent_distance,
+    }
+
+
+def _start_strategy_bonus(
+    profile: str,
+    reachable_space: float,
+    route_quality: float,
+    sustained_exits: int,
+) -> float:
+    if profile == "territory":
+        return 0.15 * reachable_space
+    if profile == "corridor":
+        return 1.5 * route_quality + 1.5 * sustained_exits
+    return 0.0
 
 
 def _opening_strategy_bonus(
