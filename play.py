@@ -47,6 +47,14 @@ def on_turn(
 ) -> Action:
     """Return a known-legal action, with a fast fallback prepared first."""
     legal = state.board.legal_moves()
+    if state.placed is not None:
+        # BoardState's helper checks bounds, obstacles, trails, and the
+        # opponent, but does not exclude an active bomb square.
+        legal = [
+            direction
+            for direction in legal
+            if state.board.simulate_move(direction) != state.placed.pos
+        ]
     if not legal:
         raise RuntimeError("Received a turn with no legal movement action")
 
