@@ -73,6 +73,25 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(wire_action["op"], "act")
         self.assertIn(wire_action["move"], state.board.legal_moves())
 
+    def test_fallback_filters_active_bomb_square(self):
+        bomb_pos = (4, 5)
+        obstacles = {
+            (row, col)
+            for row in range(3, 6)
+            for col in range(3, 6)
+            if (row, col) not in {(4, 4), (4, 5), (4, 3)}
+        }
+        state = make_turn_state(
+            pos=(4, 4),
+            obstacles=obstacles,
+            placed=PlacedBomb(pos=bomb_pos, pt=2, cd=3),
+        )
+
+        action = on_turn(state, {"turn_timeout_ms": 100}, {})
+
+        self.assertEqual(action.kind, "MOVE")
+        self.assertEqual(action.dir, "W")
+
     def test_strategy_hook_receives_contract_and_action_is_used(self):
         state = make_turn_state()
         legal = state.board.legal_moves()
