@@ -66,6 +66,35 @@ class StrategyTests(unittest.TestCase):
 
         self.evaluate(state)
 
+    def test_prefers_sustained_exits_in_recorded_corridor_loss(self):
+        rows = [
+            "...#.....",
+            ".###.##..",
+            ".####....",
+            ".##.###..",
+            ".##....#.",
+            ".##.#..#.",
+            ".#.#...#.",
+            "..#####..",
+            ".....#...",
+        ]
+        obstacles = {
+            (row, col)
+            for row, cells in enumerate(rows)
+            for col, cell in enumerate(cells)
+            if cell == "#"
+        }
+        state = make_state(pos=(1, 4), obstacles=obstacles)
+        state.board.visited_vision = {
+            (row, col)
+            for row in range(state.board.size)
+            for col in range(state.board.size)
+        }
+
+        action = self.evaluate(state, {"opp_last_seen": (6, 3)})
+
+        self.assertEqual(action.dir, "NE")
+
     def test_returns_fallback_when_deadline_has_expired(self):
         state = make_state(pos=(4, 4))
         legal = state.board.legal_moves()

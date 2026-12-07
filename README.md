@@ -84,7 +84,9 @@ For other joint moves, it treats both prior positions as trails and both
 destinations as occupied, checks immediate no-exit wins/losses/draws, then
 compares remaining territory and exits. When two moves have the same worst
 response, it prefers the one with the better average response and more
-first-step room.
+first-step room. The evaluator also rewards a two-step escape-route reserve,
+favoring moves that preserve multiple exits after the next move over fragile
+corridors with more speculative reachable area.
 
 Outcome-only records from the first two reported mock-server matches are in
 `training/match_results.jsonl`. They can support win-rate tracking, but are not
