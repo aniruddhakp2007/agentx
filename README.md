@@ -93,6 +93,12 @@ search finds no opponent escape before detonation and confirms our own safe
 route out. Stale or ambiguous headings, open opponent routes, and unsafe exits
 do not trigger this tactic.
 
+At match start, the evaluator classifies the obstacle map as `corridor`,
+`territory`, or `balanced`, using the starting cell's legal exits and reachable
+region. The selected profile adjusts route-preservation or area weights without
+overriding worst-case survival checks. Each saved episode records that profile
+and its start-map metrics in `initial` for comparing results across matches.
+
 Outcome-only records from the first two reported mock-server matches are in
 `training/match_results.jsonl`. They can support win-rate tracking, but are not
 reinforcement-learning episodes: per-turn observations, chosen actions, and
