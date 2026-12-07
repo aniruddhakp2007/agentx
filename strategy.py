@@ -270,6 +270,10 @@ def _evaluate_action(
             ):
                 return place_bomb(countdown)
 
+        trap_countdown = _bomb_trap_countdown(state, match_state, deadline)
+        if trap_countdown is not None:
+            return place_bomb(trap_countdown)
+
         # A nonlethal rescue must be both necessary and visibly safer than the
         # normal route; never spend the bomb while ordinary moves remain viable.
         if len(legal) <= 2 and best_mobility_quality <= 0.0:
@@ -282,6 +286,54 @@ def _evaluate_action(
                 return place_bomb(rescue_countdown)
 
     return best_action
+
+
+def _bomb_trap_countdown(
+    state: TurnState,
+    match_state: dict,
+    deadline: float,
+) -> int | None:
+    """Bomb only when a tracked opponent enters a constrained, inescapable blast."""
+    board = state.board
+    opponent = state.opp
+    motion = match_state.get("opp_last_motion")
+    pattern = match_state.get("opp_motion_pattern")
+    if (
+        opponent is None
+        or not isinstance(motion, tuple)
+        or len(motion) != 2
+        or any(not isinstance(delta, int) or abs(delta) > 1 for delta in motion)
+        or motion == (0, 0)
+        or match_state.get("opp_motion_turn") != state.t
+        or pattern not in {"single", "straight"}
+    ):
+        return None
+
+    opponent_targets = _opponent_targets(state)
+    if not opponent_targets or len(opponent_targets) > 2:
+        return None
+    predicted = (opponent[0] + motion[0], opponent[1] + motion[1])
+    if (
+        predicted not in opponent_targets
+        or _chebyshev(predicted, board.pos) > 1
+        or _chebyshev(predicted, board.pos) >= _chebyshev(opponent, board.pos)
+        or (pattern == "single" and len(opponent_targets) > 1)
+    ):
+        return None
+
+    for countdown in (2, 3):
+        _check_deadline(deadline)
+        can_escape, opponent_positions = _opponent_trail_escape_analysis(
+            board,
+            opponent,
+            countdown,
+            deadline,
+        )
+        if can_escape:
+            continue
+        if _self_can_escape(board, countdown, opponent_positions, deadline):
+            return countdown
+    return None
 
 
 def _opening_strategy_bonus(
@@ -774,6 +826,43 @@ def _opponent_escape_analysis(board, opponent, countdown: int, deadline: float):
     can_escape = any(
         _chebyshev(position, bomb_pos) > 1
         for position in reachable_by_step[countdown + 1]
+    )
+    return can_escape, reachable_by_step
+
+
+def _opponent_trail_escape_analysis(
+    board,
+    opponent,
+    countdown: int,
+    deadline: float,
+):
+    """Track legal opponent paths, including the trails they leave before detonation."""
+    bomb_pos = board.pos
+    static_walls = set(board.obstacles) | set(board.trails) | {bomb_pos}
+    reachable_by_step = [set() for _ in range(countdown + 2)]
+    path = {opponent}
+    final_step = countdown + 1
+
+    def search(position, step: int) -> None:
+        _check_deadline(deadline)
+        if step == final_step:
+            reachable_by_step[step].add(position)
+            return
+
+        next_positions = tuple(
+            _neighbors(board, position, static_walls | path)
+        )
+        for destination in next_positions:
+            path.add(destination)
+            reachable_by_step[step + 1].add(destination)
+            search(destination, step + 1)
+            path.remove(destination)
+
+    search(opponent, 0)
+    final_positions = reachable_by_step[final_step]
+    can_escape = not final_positions or any(
+        _chebyshev(position, bomb_pos) > 1
+        for position in final_positions
     )
     return can_escape, reachable_by_step
 

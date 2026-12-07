@@ -6,11 +6,13 @@ from client.board import BoardState
 from client.types import Action, PlacedBomb, TurnState, move
 import strategy
 from strategy import (
+    _bomb_trap_countdown,
     _collision_action_score,
     _hidden_territory_advantage,
     _joint_move_score,
     _opponent_escape_analysis,
     _possible_opponent_positions,
+    _opponent_trail_escape_analysis,
     evaluate_action,
 )
 
@@ -45,6 +47,27 @@ def make_state(
         strikes=0,
         deadline_ms=0,
         board=board,
+    )
+
+
+def make_bomb_trap_state(*, safe_escape=True, open_alternate=False):
+    passable = {(3, 2), (4, 2), (4, 3), (4, 4), (5, 4), (5, 5)}
+    if safe_escape:
+        passable.add((4, 6))
+    if open_alternate:
+        passable.update({(2, 2), (1, 2)})
+    obstacles = {
+        (row, col)
+        for row in range(9)
+        for col in range(9)
+        if (row, col) not in passable
+    }
+    return make_state(
+        t=4,
+        pos=(4, 4),
+        opp=(4, 2),
+        obstacles=obstacles,
+        has_bomb=True,
     )
 
 
@@ -313,6 +336,105 @@ class StrategyTests(unittest.TestCase):
         action = self.evaluate(state)
 
         self.assertEqual(action.kind, "MOVE")
+
+    def test_bombs_into_a_tracked_corridor_only_when_our_escape_is_safe(self):
+        state = make_bomb_trap_state()
+        deadline = perf_counter() + 0.5
+        memory = {
+            "opp_last_motion": (0, 1),
+            "opp_motion_turn": state.t,
+            "opp_motion_pattern": "straight",
+        }
+
+        self.assertTrue(
+            _opponent_escape_analysis(
+                state.board,
+                state.opp,
+                2,
+                deadline,
+            )[0]
+        )
+        can_escape, opponent_positions = _opponent_trail_escape_analysis(
+            state.board,
+            state.opp,
+            2,
+            deadline,
+        )
+        self.assertFalse(can_escape)
+        self.assertTrue(
+            strategy._self_can_escape(
+                state.board,
+                2,
+                opponent_positions,
+                deadline,
+            )
+        )
+        self.assertEqual(
+            _bomb_trap_countdown(state, memory, deadline),
+            2,
+        )
+
+    def test_evaluator_uses_a_safe_trap_bomb_instead_of_a_nonwinning_move(self):
+        state = make_bomb_trap_state()
+        legal = state.board.legal_moves()
+        fallback = move(legal[0])
+        memory = {
+            "opp_last_motion": (0, 1),
+            "opp_motion_turn": state.t,
+            "opp_motion_pattern": "straight",
+        }
+
+        with (
+            patch.object(strategy, "_opponent_escape_analysis", return_value=(True, [])),
+            patch.object(strategy, "_joint_move_score", return_value=0.0),
+            patch.object(strategy, "_collision_action_score", return_value=0.0),
+        ):
+            action = evaluate_action(
+                state,
+                memory,
+                legal,
+                fallback,
+                perf_counter() + 0.5,
+            )
+
+        self.assertEqual(action.kind, "BOMB")
+        self.assertEqual(action.cd, 2)
+
+    def test_does_not_bomb_when_heading_or_open_route_is_uncertain(self):
+        state = make_bomb_trap_state()
+        deadline = perf_counter() + 0.5
+        memory = {
+            "opp_last_motion": (0, 1),
+            "opp_motion_turn": state.t,
+            "opp_motion_pattern": "single",
+        }
+
+        self.assertIsNone(_bomb_trap_countdown(state, memory, deadline))
+
+        memory["opp_motion_pattern"] = "straight"
+        memory["opp_motion_turn"] = state.t - 1
+        self.assertIsNone(_bomb_trap_countdown(state, memory, deadline))
+
+        memory["opp_motion_turn"] = state.t
+        memory["opp_last_motion"] = (0, -1)
+        self.assertIsNone(_bomb_trap_countdown(state, memory, deadline))
+
+        open_state = make_bomb_trap_state(open_alternate=True)
+        memory["opp_last_motion"] = (0, 1)
+        self.assertIsNone(
+            _bomb_trap_countdown(open_state, memory, deadline)
+        )
+
+    def test_does_not_place_trap_bomb_without_a_safe_self_escape(self):
+        state = make_bomb_trap_state(safe_escape=False)
+        deadline = perf_counter() + 0.5
+        memory = {
+            "opp_last_motion": (0, 1),
+            "opp_motion_turn": state.t,
+            "opp_motion_pattern": "straight",
+        }
+
+        self.assertIsNone(_bomb_trap_countdown(state, memory, deadline))
 
     def test_does_not_bomb_when_opponent_already_has_no_legal_moves(self):
         passable = {(4, 4), (4, 6), (3, 4)}
