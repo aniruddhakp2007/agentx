@@ -118,6 +118,11 @@ def _evaluate_action(
                         deadline,
                     )
                 )
+                if any(
+                    _chebyshev(destination, position) <= 2
+                    for position in possible_opponents
+                ):
+                    score -= 35.0
 
         if state.pickup and destination == CENTRE:
             # The bomb is optional; reward a safe pickup without making it a
@@ -391,11 +396,13 @@ def _joint_move_score(
 
     advantage = _territory_advantage(board, ours, theirs, blocked, deadline)
     route_reserve = _escape_route_reserve(board, ours, blocked, our_exits, deadline)
+    response_route = _route_horizon_score(board, ours, blocked, 3, deadline)
     return (
         baseline_score
         + 0.55 * advantage
         + 1.8 * (our_exits - their_exits)
         + 4.0 * route_reserve
+        + 3.0 * response_route
     )
 
 
@@ -467,7 +474,7 @@ def _possible_opponent_positions(
         return set()
 
     age = max(0, state.t - last_seen_turn)
-    if age > 6:
+    if age > 16:
         return set()
 
     possible = {last_seen}

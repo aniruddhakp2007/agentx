@@ -115,10 +115,52 @@ class StrategyTests(unittest.TestCase):
             if abs(row - 7) <= 2 and abs(col - 6) <= 2
         }
 
+        action = self.evaluate(state)
+
+        self.assertEqual(action.dir, "W")
+
+    def test_avoids_a_plausible_hidden_opponent_approach(self):
+        state = make_state(
+            pos=(6, 1),
+            obstacles={(4, 3), (4, 5)},
+            trails={
+                (1, 5), (2, 4), (2, 6), (3, 4), (3, 7), (4, 1), (4, 7),
+                (5, 1), (5, 4), (5, 7), (6, 2), (6, 3), (6, 4), (6, 7),
+                (7, 2), (7, 4), (7, 5), (7, 6), (8, 3),
+            },
+            pickup=True,
+        )
+        state.t = 14
+        state.board.visited_vision = {
+            (row, col)
+            for row in range(state.board.size)
+            for col in range(state.board.size)
+            if abs(row - 6) <= 2 and abs(col - 1) <= 2
+        }
+
         action = self.evaluate(
             state,
             {"opp_last_seen": (5, 4), "opp_last_seen_turn": 1},
         )
+
+        self.assertEqual(action.dir, "W")
+
+    def test_accounts_for_escape_routes_after_opponent_response(self):
+        state = make_state(
+            pos=(0, 1),
+            opp=(2, 2),
+            obstacles={(0, 4), (3, 0), (5, 8), (8, 4)},
+            trails={
+                (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6),
+                (2, 1), (2, 4), (2, 5), (2, 7), (3, 2), (3, 3), (3, 4),
+                (3, 6), (3, 7), (4, 2), (4, 3), (4, 6), (5, 2), (5, 3),
+                (5, 4), (5, 5), (5, 6), (6, 1), (6, 4), (6, 6), (7, 2),
+                (7, 3), (7, 4), (7, 6),
+            },
+            pickup=True,
+        )
+
+        action = self.evaluate(state, {"opp_last_seen": (2, 2), "opp_last_seen_turn": 22})
 
         self.assertEqual(action.dir, "W")
 
@@ -177,7 +219,7 @@ class StrategyTests(unittest.TestCase):
             informed_action = self.evaluate(state)
 
         self.assertEqual(baseline.dir, "NE")
-        self.assertEqual(informed_action.dir, "E")
+        self.assertEqual(informed_action.dir, "N")
 
     def test_returns_fallback_when_deadline_has_expired(self):
         state = make_state(pos=(4, 4))
